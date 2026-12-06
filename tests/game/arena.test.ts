@@ -5,6 +5,9 @@ import { TOOL_TUNING, AGITATION_TUNING, ARENA_TIMING, DISH_LIFE_CYCLE, LESSON_TU
 import { ARCHETYPE_DEFAULTS } from '../../src/content/enemies';
 import { getCell, setCell, updateBoundaryAround } from '../../src/sim/grid';
 import { removePixel } from '../../src/sim/cell';
+import { createRun } from '../../src/game/run';
+import { COMMON_COLD_CASE } from '../../src/content/researchCases';
+import { dishGridFor } from '../../src/ui/dishShape';
 
 // Drain every pixel a cell owns, simulating its death mid-epoch.
 function killCell(arena: Arena, id: number): void {
@@ -3299,5 +3302,47 @@ describe('onboarding dish — tutorial reachability', () => {
     // Push well past any epoch deadline; onboarding must stay running.
     for (let i = 0; i < 60 * 75; i++) arena.tick(noInput);
     expect(arena.getStatus()).toBe('running');
+  });
+});
+
+describe('mutation burst — player fields', () => {
+  // A Trial opened headlessly, as the z13-game-agents runner does: a run
+  // restored into the Trial's dish, lesson conditions (hazards held).
+  function openTrial(trialId: string, seed: number): Arena {
+    const index = COMMON_COLD_CASE.trials.findIndex((trial) => trial.id === trialId);
+    const run = createRun(seed);
+    run.restore({ ...run.getState(), phase: 'arena', fightIndex: index,
+      epochResults: Array(index).fill('completed') });
+    const known = new Set(['bloom_mass'] as const);
+    const arena = createArena({
+      ...dishGridFor('classic'), seed, fightIndex: index, player: run.getPlayerConfig(),
+      enemies: run.getEpochSpawnList(), wrap: false, mode: 'ecosystem', includeControlSample: true,
+      objective: run.getObjective(), knownBreedIds: known, bankedBreedIds: known,
+      lifeCycle: DISH_LIFE_CYCLE,
+    });
+    arena.setHazardsHeld(true);
+    return arena;
+  }
+
+  const IDLE = { moveVec: [0, 0] as [number, number], shouldFire: false, shouldEngulf: false };
+
+  it('keeps a slow player\'s Nutrient through the first mutation burst (Bitter Medicine)', () => {
+    for (let seed = 1; seed <= 3; seed++) {
+      const arena = openTrial('bitter-medicine', seed);
+      const { LX, LY } = dishGridFor('classic');
+      expect(arena.applyTool('egg', [LX * 0.58, LY * 0.52], { eggBreedId: 'bloom_mass' })).toBe(true);
+      for (let t = 0; t < 420; t++) arena.tick(IDLE);
+      const hatchling = arena.getLastEggCellPos();
+      expect(hatchling, `seed ${seed}`).not.toBeNull();
+      expect(arena.applyTool('nutrient', hatchling!)).toBe(true);
+      for (let t = 420; t < ARENA_TIMING.mutationIntervalTicks; t++) arena.tick(IDLE);
+
+      const effects = arena.getToolEffects();
+      // The burst fired (a full dish, so it alone could fill the list)...
+      expect(effects.some((effect) => effect.type === 'mutation'), `seed ${seed}`).toBe(true);
+      // ...and the player's field is still where they dropped it.
+      expect(effects.some((effect) => effect.type === 'nutrient'
+        && effect.pos[0] === hatchling![0] && effect.pos[1] === hatchling![1]), `seed ${seed}`).toBe(true);
+    }
   });
 });

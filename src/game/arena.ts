@@ -1279,7 +1279,13 @@ export function createArena(opts: CreateArenaOpts): Arena {
             toolEffects.push(effect);
             addDishEvent('mutation', 'VISIBLE MUTATION', effect.pos, effect.radius, 'amber');
           }
-          while (toolEffects.length > MAX_TOOL_EFFECTS) toolEffects.shift();
+          // A burst never evicts a player's field: drop the oldest mutation
+          // pulses first. The list was within the cap before the burst, so
+          // mutations alone always make the room.
+          for (let i = 0; toolEffects.length > MAX_TOOL_EFFECTS && i < toolEffects.length;) {
+            if (toolEffects[i]!.type === 'mutation') toolEffects.splice(i, 1);
+            else i += 1;
+          }
         }
         if (!pressurePaused && tickNo % RESEED_INTERVAL_TICKS === 0) {
           birthCount += reseedEcology(this, state, archetypes);
