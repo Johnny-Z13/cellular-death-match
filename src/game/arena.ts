@@ -286,6 +286,7 @@ const QUIET_EGG_REFILL_POPULATION = ECOSYSTEM_LIMITS.quietEggRefillPopulation;
 const ECOSYSTEM_MAX_POPULATION = ECOSYSTEM_LIMITS.maxPopulation;
 const PLAYER_THREAT_RANGE = ECOSYSTEM_LIMITS.playerThreatRange;
 const MAX_TOOL_EFFECTS = ECOSYSTEM_LIMITS.maxToolEffects;
+const MAX_MUTATION_PULSES = ECOSYSTEM_LIMITS.maxMutationPulses;
 const MAX_DISH_EVENTS = ECOSYSTEM_LIMITS.maxDishEvents;
 const DEFAULT_AGITATE_CHARGES = AGITATION_TUNING.defaultCharges;
 const WORLD_EVENT_INTERVAL_TICKS = WORLD_EVENT_TUNING.intervalTicks;
@@ -424,6 +425,10 @@ export function createArena(opts: CreateArenaOpts): Arena {
   // never evicts catalysis effects (and so it isn't mistaken for a placed
   // reagent during reaction/accident checks).
   const trailEffects: ToolEffect[] = [];
+  // Mutation pulses: the speed kick each mutating cell gets every burst, one
+  // per living cell. Kept separate from toolEffects so a burst never evicts
+  // the player's reagent fields; reactions and discoveries never read them.
+  const mutationPulses: ToolEffect[] = [];
   let lastEggCellId: CellId | null = null;
   let lastTrailStamp: [number, number] | null = null;
   const agarWall = createAgarWall(state.grid.LX, state.grid.LY);
@@ -844,7 +849,7 @@ export function createArena(opts: CreateArenaOpts): Arena {
       };
     },
     getToolEffects(): ToolEffect[] {
-      return toolEffects.map((effect) => ({
+      return [...toolEffects, ...mutationPulses].map((effect) => ({
         ...effect,
         pos: [...effect.pos],
       }));
@@ -1097,7 +1102,7 @@ export function createArena(opts: CreateArenaOpts): Arena {
       agitationTicksRemaining = AGITATION_DURATION_TICKS;
       const hadNutrient = toolEffects.some((effect) => effect.type === 'nutrient');
       const hadToxin = toolEffects.some((effect) => effect.type === 'toxin');
-      for (const effect of toolEffects) {
+      for (const effect of [...toolEffects, ...mutationPulses]) {
         effect.radius = clamp(effect.radius + 7, effect.radius, 48);
         effect.ttl = Math.min(effect.maxTtl, effect.ttl + 45);
       }
@@ -1202,7 +1207,7 @@ export function createArena(opts: CreateArenaOpts): Arena {
       if (mode === 'ecosystem') {
         const pressurePaused = isStable();
         const hazardsPaused = pressurePaused || hazardsHeld;
-        applyToolEffects(state, toolEffects, archetypes);
+        applyToolEffects(state, mutationPulses.length ? [...toolEffects, ...mutationPulses] : toolEffects, archetypes);
         for (const cell of state.cells.values()) {
           if (!cell.energyShifts) continue;
           cell.energyShifts.isingShift = clampReagentShift(cell.energyShifts.isingShift);
@@ -1246,6 +1251,10 @@ export function createArena(opts: CreateArenaOpts): Arena {
         for (let i = toolEffects.length - 1; i >= 0; i--) {
           if (toolEffects[i]!.ttl <= 0) toolEffects.splice(i, 1);
         }
+        for (const effect of mutationPulses) effect.ttl -= fieldFade;
+        for (let i = mutationPulses.length - 1; i >= 0; i--) {
+          if (mutationPulses[i]!.ttl <= 0) mutationPulses.splice(i, 1);
+        }
         for (const effect of trailEffects) effect.ttl -= 1;
         for (let i = trailEffects.length - 1; i >= 0; i--) {
           if (trailEffects[i]!.ttl <= 0) trailEffects.splice(i, 1);
@@ -1276,16 +1285,10 @@ export function createArena(opts: CreateArenaOpts): Arena {
           const mutation = mutateEcology(state, archetypes, pushSignal);
           mutationCount += mutation.changed;
           for (const effect of mutation.effects) {
-            toolEffects.push(effect);
+            mutationPulses.push(effect);
             addDishEvent('mutation', 'VISIBLE MUTATION', effect.pos, effect.radius, 'amber');
           }
-          // A burst never evicts a player's field: drop the oldest mutation
-          // pulses first. The list was within the cap before the burst, so
-          // mutations alone always make the room.
-          for (let i = 0; toolEffects.length > MAX_TOOL_EFFECTS && i < toolEffects.length;) {
-            if (toolEffects[i]!.type === 'mutation') toolEffects.splice(i, 1);
-            else i += 1;
-          }
+          while (mutationPulses.length > MAX_MUTATION_PULSES) mutationPulses.shift();
         }
         if (!pressurePaused && tickNo % RESEED_INTERVAL_TICKS === 0) {
           birthCount += reseedEcology(this, state, archetypes);

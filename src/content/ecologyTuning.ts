@@ -30,6 +30,7 @@ export const ECOSYSTEM_LIMITS = {
   maxPopulation: 28,
   playerThreatRange: 16,
   maxToolEffects: 10,
+  maxMutationPulses: 10, // own budget, so a mutation burst never evicts reagent fields
   maxDishEvents: 16,
   outbreakMinTargetVol: 360,
   outbreakHunterCount: 3,

@@ -1,7 +1,7 @@
 import { describe, it, expect, onTestFinished } from 'vitest';
 import { createArena, type Arena } from '../../src/game/arena';
 import { BALANCE_TUNING } from '../../src/game/balance';
-import { TOOL_TUNING, AGITATION_TUNING, ARENA_TIMING, DISH_LIFE_CYCLE, LESSON_TUNING, RESTOCK_TUNING } from '../../src/content/ecologyTuning';
+import { TOOL_TUNING, AGITATION_TUNING, ARENA_TIMING, DISH_LIFE_CYCLE, ECOSYSTEM_LIMITS, LESSON_TUNING, RESTOCK_TUNING } from '../../src/content/ecologyTuning';
 import { ARCHETYPE_DEFAULTS } from '../../src/content/enemies';
 import { getCell, setCell, updateBoundaryAround } from '../../src/sim/grid';
 import { removePixel } from '../../src/sim/cell';
@@ -3344,5 +3344,69 @@ describe('mutation burst — player fields', () => {
       expect(effects.some((effect) => effect.type === 'nutrient'
         && effect.pos[0] === hatchling![0] && effect.pos[1] === hatchling![1]), `seed ${seed}`).toBe(true);
     }
+  });
+
+  it('keeps the field when another drop lands while the burst\'s pulses are live', () => {
+    for (let seed = 1; seed <= 3; seed++) {
+      const arena = openTrial('bitter-medicine', seed);
+      const { LX, LY } = dishGridFor('classic');
+      expect(arena.applyTool('egg', [LX * 0.58, LY * 0.52], { eggBreedId: 'bloom_mass' })).toBe(true);
+      for (let t = 0; t < 420; t++) arena.tick(IDLE);
+      const hatchling = arena.getLastEggCellPos()!;
+      expect(arena.applyTool('nutrient', hatchling)).toBe(true);
+      for (let t = 420; t < ARENA_TIMING.mutationIntervalTicks + 40; t++) arena.tick(IDLE);
+      expect(arena.getToolEffects().some((effect) => effect.type === 'mutation'), `seed ${seed}`).toBe(true);
+
+      // A Toxin drop well clear of the Nutrient: no reaction, just one more field.
+      expect(arena.applyTool('toxin', [LX * 0.3, LY * 0.52])).toBe(true);
+      expect(arena.getToolEffects().some((effect) => effect.type === 'nutrient'
+        && effect.pos[0] === hatchling[0] && effect.pos[1] === hatchling[1]), `seed ${seed}`).toBe(true);
+    }
+  });
+
+  // The explorer tester's opening in Storm in a Dish, seed 4 (z13-game-agents
+  // run 2026-12-06T20-04-52.931Z): six taps that leave a full list of fields
+  // when the first burst lands at tick 720.
+  function stormExplorerOpening(): Arena {
+    const arena = openTrial('storm-in-a-dish', 4);
+    const taps: { tick: number; tool: 'egg' | 'nutrient' | 'water' | 'toxin'; pos: [number, number] }[] = [
+      { tick: 0, tool: 'egg', pos: [92.8, 83.2] },
+      { tick: 120, tool: 'nutrient', pos: [83.02111675202438, 86.20179516895458] },
+      { tick: 240, tool: 'water', pos: [85.6640833563503, 80.18886077151417] },
+      { tick: 360, tool: 'toxin', pos: [86.26887253190914, 86.89130784178867] },
+      { tick: 480, tool: 'nutrient', pos: [104.87712059705554, 72.98356229900489] },
+      { tick: 600, tool: 'water', pos: [105.79553084285034, 69.79794389330888] },
+    ];
+    for (let tick = 0; tick < 719; tick++) {
+      const tap = taps.find((t) => t.tick === tick);
+      if (tap) expect(arena.applyTool(tap.tool, tap.pos, tap.tool === 'egg' ? { eggArchetype: 'swarmlet' } : {})).toBe(true);
+      arena.tick(IDLE);
+    }
+    return arena;
+  }
+  const fields = (arena: Arena) => arena.getToolEffects().filter((effect) => effect.type !== 'mutation');
+  const pulses = (arena: Arena) => arena.getToolEffects().filter((effect) => effect.type === 'mutation');
+
+  it('keeps a full list of fields through a burst, and the burst still pulses', () => {
+    const arena = stormExplorerOpening();
+    const before = fields(arena).map(({ type, pos }) => ({ type, pos }));
+    expect(before).toHaveLength(ECOSYSTEM_LIMITS.maxToolEffects);
+    arena.tick(IDLE); // tick 720: the first mutation burst
+
+    expect(fields(arena).map(({ type, pos }) => ({ type, pos }))).toEqual(before);
+    expect(pulses(arena).length).toBeGreaterThanOrEqual(1);
+    expect(pulses(arena).length).toBeLessThanOrEqual(ECOSYSTEM_LIMITS.maxMutationPulses);
+  });
+
+  it('keeps the field list full when a reagent lands while pulses are live', () => {
+    const arena = stormExplorerOpening();
+    arena.tick(IDLE); // tick 720: the first mutation burst
+    const livePulses = pulses(arena).length;
+    expect(livePulses).toBeGreaterThan(0);
+
+    // The explorer's next drop: Toxin onto the second Nutrient/Water pair.
+    expect(arena.applyTool('toxin', [103.24596799979953, 68.70661474759797])).toBe(true);
+    expect(fields(arena)).toHaveLength(ECOSYSTEM_LIMITS.maxToolEffects);
+    expect(pulses(arena)).toHaveLength(livePulses);
   });
 });

@@ -24,6 +24,7 @@ describe('ecology tuning', () => {
     expect(ECOSYSTEM_LIMITS.maxPopulation).toBeGreaterThan(ECOSYSTEM_LIMITS.minPopulation);
     expect(ECOSYSTEM_LIMITS.quietEggRefillPopulation).toBeLessThan(ECOSYSTEM_LIMITS.minPopulation);
     expect(ECOSYSTEM_LIMITS.maxToolEffects).toBeGreaterThan(0);
+    expect(ECOSYSTEM_LIMITS.maxMutationPulses).toBeGreaterThan(0);
   });
 
   it('defines each reagent tool radius and ttl', () => {
